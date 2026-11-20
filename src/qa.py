@@ -91,15 +91,21 @@ def detect_category(q: str) -> str | None:
 
 
 def route_question(q: str) -> dict:
-    ids = re.findall(r"(\d{4})-([A-E])-(\d{3,4})", q)
-    if ids:
-        year, letter = ids[0][0], ids[0][1]
-        return {"kind": "locate", "year": year, "letter": letter,
-                "label": f"定位 {year}-{letter}", "why": "问题里给了论文编号"}
+    m = re.search(r"(20\d{2})-([A-E])-(\d{3,4})", q)
+    if m:
+        year, letter, no = m.groups()
+        return {"kind": "locate", "year": year, "letter": letter, "paper_no": no,
+                "label": f"定位 {year}-{letter}-{no}", "why": "问题里给了论文编号"}
     m = re.search(r"(20\d{2})\s*年\s*([A-E])\s*题", q)
     if m:
-        return {"kind": "locate", "year": m.group(1), "letter": m.group(2),
-                "label": f"定位 {m.group(1)}-{m.group(2)}", "why": "问题指向某年某题"}
+        year, letter = m.group(1), m.group(2)
+        # 「2020 年 B 题 5186 号论文」只定位那一篇，不展开整题
+        no = re.search(r"([A-E])\s*题[^\d，。？?]{0,4}?(\d{1,4})\s*号", q[m.start():])
+        if no:
+            return {"kind": "locate", "year": year, "letter": letter, "paper_no": no.group(2),
+                    "label": f"定位 {year}-{letter}-{no.group(2)}", "why": "问题指向某年某题的某篇论文"}
+        return {"kind": "locate", "year": year, "letter": letter,
+                "label": f"定位 {year}-{letter}", "why": "问题指向某年某题"}
     cat = detect_category(q)
     if cat and any(k in q for k in BROAD):
         return {"kind": "aggregate", "category": cat,
@@ -199,6 +205,14 @@ def build_context(question: str, route: dict, cards: list[dict]) -> dict:
         group = [c for c in cards if str(c["year"]) == route["year"] and c["letter"] == route["letter"]]
         if not group:
             return {"materials": [], "note": f"语料里没有 {route['year']}-{route['letter']} 的论文"}
+        if route.get("paper_no"):
+            # 编号按数值比较，兼容「44 号」与「044」
+            one = [c for c in group if int(c["id"].rsplit("-", 1)[1]) == int(route["paper_no"])]
+            if not one:
+                return {"materials": [], "note":
+                        f"语料里没有 {route['year']}-{route['letter']}-{route['paper_no']}；"
+                        f"同题在库论文：" + "、".join(c["id"] for c in group)}
+            group = one
         for i, c in enumerate(group):
             _add(mats, _card_brief(c, full_abstract=(i == 0)), c["id"],
                  "卡片字段", None, "card")
@@ -240,13 +254,14 @@ def build_context(question: str, route: dict, cards: list[dict]) -> dict:
         cs = chunks()
         ranks = rrf([top(bm25().scores(question), 60),
                      top((emb() @ dense().encode([question])[0]).tolist(), 60)])
-        vote = Counter(cs[i]["paper"][:7] for i in ranks[:60])
+        # 论文编号形如 2020-B-1297：按 (年份, 题号字母) 投票
+        vote = Counter(tuple(cs[i]["paper"].split("-")[:2]) for i in ranks[:60])
         groups = Counter((str(c["year"]), c["letter"]) for c in cards)
         cands = [(cnt, yl) for yl, cnt in vote.items()
-                 if cnt >= 2 and groups.get((yl[:4], yl[-1]), 0) >= 2]
+                 if cnt >= 2 and groups.get(yl, 0) >= 2]
         if not cands:
             return build_context(question, {"kind": "detail", "label": "细节检索"}, cards)
-        year, letter = max(cands)[1][:4], max(cands)[1][-1]
+        year, letter = max(cands)[1]
         return build_context(question, {"kind": "locate", "year": year, "letter": letter,
                                         "label": f"同题对比 {year}-{letter}"}, cards)
 
