@@ -1,0 +1,12 @@
+# 运行 Web 界面、检索和问答所需的最小依赖
+# 本机验证环境：Python 3.11.7 / macOS arm64（MPS）
+# Linux + CUDA 请先按 https://pytorch.org 的官方索引安装匹配的 torch
+fastapi==0.163.2
+uvicorn==0.54.0
+numpy==2.4.6
+pydantic==2.11.10
+torch==2.15.0
+transformers==4.57.6
+safetensors==0.8.0
+modelscope==1.40.3
+pypdfium2==5.10.1

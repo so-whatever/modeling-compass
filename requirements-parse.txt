@@ -1,0 +1,4 @@
+# 可选：重新解析 PDF 时才需要（MinerU 会带入较重的视觉/OCR 依赖）
+# 已有 data/parsed 与 data/meta 时不必安装
+-r requirements.txt
+mineru==2.7.6
