@@ -40,11 +40,12 @@ def _json(text: str) -> dict:
     return json.loads(t[i:j + 1])
 
 
-def _evidence(result: dict, limit: int = 7000) -> str:
+def _evidence(result: dict, limit: int = 16000) -> str:
+    """给裁判的证据与生成模型看到的一致（qa 侧上下文上限 14000 字），不再逐条截断。"""
     rows, used = [], 0
     for e in result.get("evidence", []):
-        t = e["text"][:700]
-        if used + len(t) > limit:
+        t = e["text"][:max(limit - used, 0)]
+        if not t:
             break
         rows.append(f"【{e['ref']}】{t}")
         used += len(t)
@@ -121,6 +122,18 @@ def anchors_of(item: dict) -> set[tuple[str, str]]:
     return {(y, l) for y, l in re.findall(r"(20\d{2})\s*-\s*([A-E])", item["anchors"])}
 
 
+_LIBRARY: set[tuple[str, str]] | None = None
+
+
+def library() -> set[tuple[str, str]]:
+    """卡片库里有哪些 (年份, 题号)。"""
+    global _LIBRARY
+    if _LIBRARY is None:
+        from ask import load_cards
+        _LIBRARY = {(str(c["year"]), c["letter"]) for c in load_cards()}
+    return _LIBRARY
+
+
 def corpus_of(result: dict) -> set[tuple[str, str]]:
     ids = {m["paper"] for m in result.get("materials", [])}
     return {(p[:4], p[5]) for p in ids if re.match(r"20\d{2}-[A-E]-", p)}
@@ -133,6 +146,7 @@ def grade_one(item: dict, result: dict) -> dict:
     hit = sum(1 for p in out["points"] if p["hit"])
     exp, got = anchors_of(item), corpus_of(result)
     matched = exp & got
+    in_library = exp & library()
     gen_model = (result.get("llm") or {}).get("model")
     judge_model = out.get("judge_model")
     fabricated_llm = bool(out.get("fabricated"))
@@ -142,6 +156,9 @@ def grade_one(item: dict, result: dict) -> dict:
         "points_total": len(item["checklist"]),
         "expected": sorted(f"{y}-{l}" for y, l in exp),
         "matched": sorted(f"{y}-{l}" for y, l in matched),
+        "in_library": sorted(f"{y}-{l}" for y, l in in_library),
+        # 锚点论文在库却没进材料 = 检索/路由失败，计入系统质量分母
+        "retrieval_miss": sorted(f"{y}-{l}" for y, l in in_library - matched),
         "cite_hit": bool(matched) if exp else None,
         "cite_coverage": f"{len(matched)}/{len(exp)}" if exp else "—",
         "cite_judge": bool(out.get("cite_ok")),
@@ -177,7 +194,8 @@ def grade_all(results: list[dict], items: list[dict]) -> list[dict]:
 
 
 def _limited(g: dict) -> bool:
-    return bool(g.get("expected")) and not g.get("matched")
+    """语料缺口 = 期望锚点没有一篇在卡片库里；在库但没检索到的不算缺口。"""
+    return bool(g.get("expected")) and not g.get("in_library")
 
 
 def render_scores(results: list[dict]) -> str:
@@ -208,6 +226,7 @@ def render_scores(results: list[dict]) -> str:
     fab_llm = sum(1 for _, g in judgeable if g.get("fabricated_llm"))
     fab_code = sum(1 for _, g in judgeable if g.get("fabricated_code"))
     unknown = sum(len(g.get("unknown_papers", [])) for _, g in judgeable)
+    miss = sum(1 for _, g in judgeable if g.get("retrieval_miss"))
     unverified = sum(len((g.get("cite_code") or {}).get("unverified", [])) for _, g in judgeable)
     independent = [g.get("judge_independent") for _, g in judgeable if "judge_independent" in g]
     judge_models = sorted({g.get("judge_model") for _, g in judgeable if g.get("judge_model")})
@@ -227,6 +246,8 @@ def render_scores(results: list[dict]) -> str:
         cit = (g.get("cite_code") or {})
         cite = ("缺 " + "、".join(cit.get("unknown", [])) if cit.get("unknown")
                 else (f"未对上 {len(cit.get('unverified', []))} 条" if cit.get("unverified") else "✓"))
+        if g.get("retrieval_miss"):
+            cite += "；检索漏 " + "、".join(g["retrieval_miss"])
         fab = []
         if g.get("fabricated_llm"):
             fab.append("裁判")
@@ -250,6 +271,7 @@ def render_scores(results: list[dict]) -> str:
              f"S 类 {s_hit}/{s_tot}；"
              f"数字回证 {num_ok}/{num_ok + num_bad}；"
              f"引用缺失 {unknown} 条、未对上 {unverified} 条；"
+             f"锚点在库但未检索到 {miss} 题；"
              f"编造：裁判判 {fab_llm} 次，数字未回证 {fab_code} 题。",
              f"**语料缺口题**：{len(limited)} 题，不计入上述分母。", ""]
     if judge_models and independent and not any(independent):

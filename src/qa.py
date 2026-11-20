@@ -33,6 +33,9 @@ EVAL_SYSTEM = ROOT / "eval" / "eval-system.md"
 
 PROMPT_VERSION = "qa-v1"
 MAX_CONTEXT_CHARS = 14000
+CARD_SHARE = 0.4            # 定位：卡片最多占上下文的比例
+SECTION_MAX_CHARS = 4000    # 定位：单节正文上限
+AGG_CHUNK_RESERVE = 4000    # 聚合：为检索原文块预留的字数
 
 _cache: dict[str, object] = {}
 
@@ -143,9 +146,15 @@ def _cite(paper: str, section: str, page) -> str:
     return f"[{paper}{sec}{pg}]"
 
 
-def _add(mats: list[dict], text: str, paper: str, section: str, page, kind: str) -> int:
-    used = sum(len(m["text"]) for m in mats)
-    room = MAX_CONTEXT_CHARS - used
+def _used(mats: list[dict]) -> int:
+    return sum(len(m["text"]) for m in mats)
+
+
+def _add(mats: list[dict], text: str, paper: str, section: str, page, kind: str,
+         limit: int | None = None) -> int:
+    room = MAX_CONTEXT_CHARS - _used(mats)
+    if limit is not None:
+        room = min(room, limit)
     if room <= 200:
         return 0
     text = text.strip()[:room]
@@ -157,7 +166,7 @@ def _add(mats: list[dict], text: str, paper: str, section: str, page, kind: str)
     return n
 
 
-def _card_brief(c: dict, full_abstract: bool = False) -> str:
+def _card_brief(c: dict, abstract_chars: int = 500) -> str:
     lines = [f"题名：{c.get('paper_title') or c.get('problem_title', '')}",
              f"赛题：{c.get('problem_title', '')} ｜ 题型：{c.get('category', '')} ｜ 获奖等级：{c.get('award') or '未标注'}",
              f"模型族：{'、'.join(c.get('families', [])) or '无'}"]
@@ -170,8 +179,8 @@ def _card_brief(c: dict, full_abstract: bool = False) -> str:
     if c.get("algorithms"):
         lines.append(f"全文算法：{'、'.join(c['algorithms'])}")
     ab = (c.get("abstract") or "").strip()
-    if ab:
-        lines.append("摘要：" + ab[: 1600 if full_abstract else 500].replace("\n", " "))
+    if ab and abstract_chars > 0:
+        lines.append("摘要：" + ab[:abstract_chars].replace("\n", " "))
     return "\n".join(lines)
 
 
@@ -213,18 +222,26 @@ def build_context(question: str, route: dict, cards: list[dict]) -> dict:
                         f"语料里没有 {route['year']}-{route['letter']}-{route['paper_no']}；"
                         f"同题在库论文：" + "、".join(c["id"] for c in group)}
             group = one
-        for i, c in enumerate(group):
-            _add(mats, _card_brief(c, full_abstract=(i == 0)), c["id"],
-                 "卡片字段", None, "card")
-        # 同题多篇时每篇只展开 1 节，保证每篇都有正文可引
-        per = 3 if len(group) <= 2 else 1
+        n = len(group)
+        # 卡片最多占 40% 预算，其余按篇均分给正文，保证每篇都有原文可引
+        card_cap = int(MAX_CONTEXT_CHARS * CARD_SHARE) // n
+        abstract = 1600 if n == 1 else (500 if n <= 2 else 300)
         for c in group:
-            md = _md_path(c["id"])
-            if not md:
-                continue
+            _add(mats, _card_brief(c, abstract_chars=abstract), c["id"],
+                 "卡片字段", None, "card", limit=card_cap)
+        per = 3 if n <= 2 else 1
+        papers = [(c, _md_path(c["id"])) for c in group]
+        papers = [(c, md) for c, md in papers if md]
+        share = (MAX_CONTEXT_CHARS - _used(mats)) // max(len(papers), 1)
+        for c, md in papers:
+            left = share
             for sec in _paper_sections(md, c["id"], max_sections=per):
-                _add(mats, sec["body"][:4000], c["id"], sec["heading"], sec["page"], "section")
-        return {"materials": mats, "note": f"同一题共 {len(group)} 篇：" + "、".join(c["id"] for c in group)}
+                if left <= 200:
+                    break
+                body = sec["body"][:min(SECTION_MAX_CHARS, left)]
+                if _add(mats, body, c["id"], sec["heading"], sec["page"], "section"):
+                    left -= len(mats[-1]["text"])
+        return {"materials": mats, "note": f"同一题共 {n} 篇：" + "、".join(c["id"] for c in group)}
 
     if k == "aggregate":
         sub = [c for c in cards if route["category"] in c.get("category", "")]
@@ -242,9 +259,12 @@ def build_context(question: str, route: dict, cards: list[dict]) -> dict:
                  "模型名计数：" + "；".join(f"{k}×{v}" for k, v in mod.most_common(18)),
                  "算法计数：" + "；".join(f"{k}×{v}" for k, v in alg.most_common(18))]
         _add(mats, "\n".join(lines), "语料统计", "卡片聚合", None, "stats")
-        # 逐篇给卡片字段，让模型能引用"某篇怎么做"
+        # 逐篇给精简卡片（不带摘要），让模型能引用"某篇怎么做"；为检索原文块预留预算
+        card_room = MAX_CONTEXT_CHARS - _used(mats) - AGG_CHUNK_RESERVE
+        card_cap = max(card_room // len(sub), 300)
         for c in sub:
-            _add(mats, _card_brief(c), c["id"], "卡片字段", None, "card")
+            _add(mats, _card_brief(c, abstract_chars=0), c["id"], "卡片字段", None, "card",
+                 limit=card_cap)
         for ch in retrieve(question, k=4):
             _add(mats, ch["text"], ch["paper"], ch["title"], ch["page"] or None, "chunk")
         return {"materials": mats, "note": f"{route['category']} 共 {len(sub)} 篇卡片"}
@@ -333,12 +353,12 @@ def parse_citations(answer: str, mats: list[dict]) -> dict:
 
 
 def answer(question: str, route: dict | None = None) -> dict:
+    t0 = time.time()
     cfg = config()
     cards = load_cards()
     r = route or route_question(question)
     ctx = build_context(question, r, cards)
     messages = build_messages(question, r, ctx)
-    t0 = time.time()
     rep = chat(messages)
     result = {
         "question": question,
@@ -346,8 +366,9 @@ def answer(question: str, route: dict | None = None) -> dict:
         "answer": rep.text.strip(),
         "materials": [{"paper": m["paper"], "section": m["section"],
                        "page": m["page"], "kind": m["kind"]} for m in ctx["materials"]],
+        # 证据存全文：裁判与数字回证必须看到生成模型看到的同一份材料
         "evidence": [{"ref": _cite(m["paper"], m["section"], m["page"]),
-                      "text": m["text"][:1200]} for m in ctx["materials"]],
+                      "text": m["text"]} for m in ctx["materials"]],
         "note": ctx.get("note", ""),
         "llm": {"model": rep.model, "ms": rep.ms, "usage": rep.usage,
                 "temperature": cfg["temperature"], "max_tokens": cfg["max_tokens"]},
