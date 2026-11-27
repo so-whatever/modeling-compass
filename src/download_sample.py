@@ -1,4 +1,10 @@
-"""下载 30 篇国赛优秀论文小样本（优化调度类 19 篇 + 评价/决策类 11 篇）。"""
+"""下载国赛优秀论文语料，按 manifest.csv 记录来源。
+
+当前 58 篇：2018–2023 原有 30 篇 + 2026-11-20 扩样 28 篇（2019–2025 每个年份×题号至少 1 篇）。
+访问 raw.githubusercontent.com 需要本地代理（本机为 http://127.0.0.1:7897）：
+  HTTPS_PROXY=http://127.0.0.1:7897 .venv_m2/bin/python src/download_sample.py
+category 只是下载阶段的粗分类，最终以卡片 category 为准。
+"""
 import csv
 import time
 import urllib.parse
@@ -41,6 +47,35 @@ MANIFEST = [
     ("2022", "E", "029", "optimization"),
     ("2023", "B", "226", "optimization"),
     ("2023", "B", "311", "optimization"),
+    # 扩样：补齐 2019–2025 每个年份×题号（A–E）至少 1 篇
+    ("2019", "A", "023", "pending"),
+    ("2019", "B", "047", "pending"),
+    ("2019", "D", "001", "pending"),
+    ("2019", "E", "003", "pending"),
+    ("2020", "A", "2736", "pending"),
+    ("2020", "D", "2237", "pending"),
+    ("2020", "E", "1242", "pending"),
+    ("2021", "A", "028", "pending"),
+    ("2021", "B", "007", "pending"),
+    ("2021", "E", "014", "pending"),
+    ("2022", "A", "001", "pending"),
+    ("2022", "B", "030", "pending"),
+    ("2022", "C", "155", "pending"),
+    ("2022", "D", "999", "pending"),
+    ("2023", "A", "092", "pending"),
+    ("2023", "C", "050", "pending"),
+    ("2023", "D", "039", "pending"),
+    ("2023", "E", "032", "pending"),
+    ("2024", "A", "016", "pending"),
+    ("2024", "B", "159", "pending"),
+    ("2024", "C", "038", "pending"),
+    ("2024", "D", "033", "pending"),
+    ("2024", "E", "010", "pending"),
+    ("2025", "A", "196", "pending"),
+    ("2025", "B", "060", "pending"),
+    ("2025", "C", "023", "pending"),
+    ("2025", "D", "037", "pending"),
+    ("2025", "E", "030", "pending"),
 ]
 
 

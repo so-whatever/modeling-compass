@@ -11,6 +11,8 @@
   KB_LLM_JSON_MODE=1  让服务端强制 JSON（部分服务不支持，默认关闭）
   KB_LLM_VERBOSE=1    打印请求耗时与 token 用量
 """
+from __future__ import annotations
+
 import json
 import os
 import time
@@ -35,15 +37,21 @@ class Reply:
     usage: dict = field(default_factory=dict)
 
 
-def config(role: str = "") -> dict:
-    base = os.environ.get("KB_LLM_BASE_URL", "").strip()
-    key = os.environ.get("KB_LLM_API_KEY", "").strip()
-    model = os.environ.get(f"KB_{role.upper()}_MODEL" if role else "", "").strip() \
-        or os.environ.get("KB_LLM_MODEL", "").strip()
+def has_env_config() -> bool:
+    return all(os.environ.get(k, "").strip() for k in ("KB_LLM_BASE_URL", "KB_LLM_API_KEY", "KB_LLM_MODEL"))
+
+
+def config(role: str = "", override: dict | None = None) -> dict:
+    ov = override or {}
+    base = (ov.get("base_url") or os.environ.get("KB_LLM_BASE_URL", "")).strip()
+    key = (ov.get("api_key") or os.environ.get("KB_LLM_API_KEY", "")).strip()
+    model = (ov.get("model")
+             or os.environ.get(f"KB_{role.upper()}_MODEL" if role else "", "").strip()
+             or os.environ.get("KB_LLM_MODEL", "")).strip()
     missing = [n for n, v in (("KB_LLM_BASE_URL", base), ("KB_LLM_API_KEY", key), ("KB_LLM_MODEL", model)) if not v]
     if missing:
         raise LLMConfigError(
-            "未配置生成模型，缺少 " + "、".join(missing) + "。示例：\n"
+            "未配置生成模型，缺少 " + "、".join(missing) + "。可在页面右上角「模型设置」填入，或设置环境变量：\n"
             "  export KB_LLM_BASE_URL=https://api.deepseek.com/v1\n"
             "  export KB_LLM_API_KEY=sk-...\n"
             "  export KB_LLM_MODEL=deepseek-chat"
@@ -52,17 +60,18 @@ def config(role: str = "") -> dict:
         "base": base,
         "key": key,
         "model": model,
-        "timeout": float(os.environ.get("KB_LLM_TIMEOUT", "180")),
-        "temperature": float(os.environ.get("KB_LLM_TEMPERATURE", "0")),
-        "max_tokens": int(os.environ.get("KB_LLM_MAX_TOKENS", "1600")),
+        "timeout": float(ov.get("timeout") or os.environ.get("KB_LLM_TIMEOUT", "180")),
+        "temperature": float(ov.get("temperature") if ov.get("temperature") is not None
+                             else os.environ.get("KB_LLM_TEMPERATURE", "0")),
+        "max_tokens": int(ov.get("max_tokens") or os.environ.get("KB_LLM_MAX_TOKENS", "1600")),
         "json_mode": os.environ.get("KB_LLM_JSON_MODE") == "1",
     }
 
 
 def chat(messages: list[dict], *, temperature: float | None = None,
          max_tokens: int | None = None, json_mode: bool | None = None,
-         model: str | None = None) -> Reply:
-    c = config()
+         model: str | None = None, override: dict | None = None) -> Reply:
+    c = config(override=override)
     url = c["base"].rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"

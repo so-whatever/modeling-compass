@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>建模罗盘 · 数模国赛破题与溯源工作台</title>
+<meta name="description" content="建模罗盘：基于 30 篇已核验 CUMCM 国赛获奖论文的破题向导、同题多解对比与页码级溯源问答工作台。打开即用，无需登录。">
+<meta property="og:title" content="建模罗盘 · 拿到新赛题，3 分钟找到该学哪几篇国奖论文">
+<meta property="og:description" content="30 篇已核验国赛获奖论文 · 9 组同题多解 · 每条建议可点回原文页码。2026 Qoder 高校创造力大赛 StudyHack 参赛作品。">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0071e3">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A7%AD%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=11">
+</head>
+<body>
+<header class="gnav">
+  <div class="gnav-inner">
+    <button class="brand" data-view="overview">🧭 建模罗盘</button>
+    <nav id="nav">
+      <button data-view="overview" class="on">概览</button>
+      <button data-view="blueprint" class="nav-accent">破题向导 <span class="badge-new">核心</span></button>
+      <button data-view="compare">同题对比</button>
+      <button data-view="ask">问答</button>
+      <button data-view="topics">题型聚合</button>
+      <button data-view="papers">论文浏览</button>
+      <button data-view="search">跨论文检索</button>
+      <button data-view="answers">评测报告</button>
+    </nav>
+    <div class="gnav-right">
+      <span class="gnav-tag" id="gnav-tag">30 篇 · 1,909 块</span>
+      <button class="llm-pill" id="open-llm-modal" title="配置生成大模型（可选，不配也可离线破题与速答）">
+        <span class="dot" id="llm-dot"></span>
+        <span id="llm-status-text">离线速答</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- 1. 概览 -->
+  <section class="view on" id="view-overview">
+    <div class="hero">
+      <p class="eyebrow">StudyHack · 数学建模国赛备赛 Copilot</p>
+      <h1>拿到一道新赛题，<br>3 分钟找到该学哪几篇国奖论文。</h1>
+      <p class="lede">建模罗盘把 30 篇已核验的 CUMCM 获奖论文拆成结构化卡片与 1,909 个页码级原文块：贴入新题即得「保底 + 冲奖」双路线方案，每条建议都能点回原文核对。</p>
+      <div class="hero-actions">
+        <button class="btn" data-view="blueprint">立即体验「新题破题向导」</button>
+        <button class="btn ghost" data-view="compare">看 9 组同题多解怎么拿奖</button>
+      </div>
+    </div>
+    <div class="stat-row" id="stats"></div>
+
+    <section class="sec">
+      <h2 class="h2">3 步上手（无需登录、无需 API Key）</h2>
+      <div class="grid cols-3 steps">
+        <div class="card step"><span class="step-no">1</span><div><strong>点「破题向导」选一个示例</strong><p>或粘贴你正在做的赛题（有无“问题一/二/三”都行）。</p></div></div>
+        <div class="card step"><span class="step-no">2</span><div><strong>看对标真题与双路线方案</strong><p>每问给出稳健保底 + 冲奖进阶两条路线，附历史子问题与原文页码。</p></div></div>
+        <div class="card step"><span class="step-no">3</span><div><strong>点任意 [编号 §章节 p.页] 核对原文</strong><p>满意就一键下载 .md 破题提纲，直接发给队友开工。</p></div></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="h2">三大高频参赛工作流</h2>
+      <div class="grid cols-3">
+        <div class="card action-card" data-view="blueprint">
+          <div class="ac-kicker">开赛前 3 小时 · 破题定纲</div>
+          <div class="ac-title">新题破题与建模方案向导 →</div>
+          <p class="ac-desc">粘贴新赛题描述，自动拆解子问题，匹配最相似历年真题与范文，给出每问「保底 + 冲奖」模型算法组合并一键导出破题提纲 `.md`。</p>
+        </div>
+        <div class="card action-card" data-view="compare">
+          <div class="ac-kicker">日常集训 · 拔高视野</div>
+          <div class="ac-title">同题多解横向对比矩阵 →</div>
+          <p class="ac-desc">并排对照同一道国赛真题下 2～5 篇获奖论文的不同建模路线、状态压缩技巧与双算法互证写法，告别单一模板思维。</p>
+        </div>
+        <div class="card action-card" data-view="ask">
+          <div class="ac-kicker">写作核查 · 句句有据</div>
+          <div class="ac-title">页码级溯源问答与原文直达 →</div>
+          <p class="ac-desc">四路自动路由问答，每条结论紧跟 `[论文 §章节 p.页码]`，点击引用直接定位章节全文或打开对应页码 PDF 原文。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="h2">语料分布</h2>
+      <div class="grid cols-2">
+        <div class="card"><h3>7 大受控题型（含明确缺口标注）</h3><div class="bars" id="cat-bars"></div></div>
+        <div class="card"><h3>模型族覆盖 Top 10</h3><div class="bars" id="fam-bars"></div></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="h2">客观评测基准</h2>
+      <div class="grid cols-3">
+        <div class="card"><h3>问答评测</h3><div class="bars" id="eval-bars"></div><p class="eval-note" id="eval-note"></p></div>
+        <div class="card"><h3>检索难例 · 节级命中@5</h3><div class="bars" id="retr-bars"></div></div>
+        <div class="card"><h3>规模与校验</h3><div class="bars" id="size-bars"></div></div>
+      </div>
+    </section>
+  </section>
+
+  <!-- 2. 新题破题向导 -->
+  <section class="view" id="view-blueprint">
+    <div class="page-head">
+      <h1>新题破题与建模方案向导</h1>
+      <p class="lede">输入新赛题背景与各小问（或点选下方典型场景），系统基于已核验的国赛卡片与原文块，自动匹配历年对标真题、推荐各问「稳健保底 + 冲奖进阶」方法组合，并生成可导出的参赛破题提纲。</p>
+    </div>
+
+    <div class="bp-panel">
+      <div class="bp-presets-bar">
+        <span class="bp-label">一键载入典型新题场景：</span>
+        <div class="chips" id="bp-presets"></div>
+      </div>
+
+      <textarea id="bp-text" rows="6" placeholder="粘贴新赛题背景及问题一、问题二、问题三……（若只有一段总体描述，系统将按国赛标准递进结构自动拆解三问）"></textarea>
+
+      <div class="bp-traits-wrap">
+        <span class="bp-label">辅助问题特征（自动从题面识别，也可手动补充勾选）：</span>
+        <div class="chips" id="bp-traits"></div>
+      </div>
+
+      <div class="controls" style="margin:14px 0 0">
+        <select id="bp-cat">
+          <option value="">自动识别主力题型</option>
+        </select>
+        <label class="check" title="勾选后将额外调用已配置的大模型生成针对本题的深度定制方案（受严格引用校验约束）">
+          <input type="checkbox" id="bp-use-llm">
+          <span>叠加 AI 深度定制建模细节</span>
+        </label>
+        <button class="btn" id="bp-run">生成破题方案</button>
+        <button class="btn ghost" id="bp-clear" type="button">清空</button>
+        <span class="lede" id="bp-meta" style="margin:0;font-size:13px"></span>
+      </div>
+    </div>
+
+    <div id="bp-out"></div>
+  </section>
+
+  <!-- 3. 同题多解对比 -->
+  <section class="view" id="view-compare">
+    <div class="page-head">
+      <h1>同题多解横向对比矩阵</h1>
+      <p class="lede">同一道国赛题为什么不同队伍都能拿奖？选择下方任意赛题组，横向对照各篇获奖范文的子问题拆解、模型选择、求解器与专家点评。</p>
+    </div>
+    <div class="chips" id="cmp-chips" style="margin:24px 0 20px"></div>
+    <div id="cmp-toolbar" class="cmp-toolbar"></div>
+    <div id="cmp-body"></div>
+  </section>
+
+  <!-- 4. 问答 -->
+  <section class="view" id="view-ask">
+    <div class="page-head">
+      <h1>溯源问答</h1>
+      <p class="lede">系统自动判断定位、聚合、同题对比或细节检索路由。未配置 API Key 时自动提供零幻觉「离线结构化证据速答」；配置模型后生成深度归纳。</p>
+    </div>
+    <div class="ask-box">
+      <textarea id="aq" rows="3" placeholder="例如：2020 年 B 题的获奖论文是怎么建模的？"></textarea>
+      <div class="controls" style="margin:12px 0 0">
+        <select id="aroute">
+          <option value="auto" selected>自动路由</option>
+          <option value="locate">定位论文</option>
+          <option value="aggregate">题型聚合</option>
+          <option value="compare">同题对比</option>
+          <option value="detail">细节检索</option>
+        </select>
+        <button class="btn" id="aask">提问</button>
+        <button class="btn ghost" id="ask-cfg-btn" type="button">模型设置</button>
+        <span class="lede" id="ask-meta" style="margin:0;font-size:13px"></span>
+      </div>
+      <div class="ask-ex">
+        <span>试试：</span>
+        <button data-q="2020 年 B 题的获奖论文是怎么建模的？">2020-B 怎么建模</button>
+        <button data-q="评价与决策类题目一般用什么方法组合？">评价决策类常用方法</button>
+        <button data-q="2021 年 C 题四篇论文如何评价供应商并制定订购方案？">2021-C 四篇路线对比</button>
+        <button data-q="哪几篇论文用马尔可夫链处理天气？">哪几篇用马尔可夫链</button>
+      </div>
+    </div>
+    <div id="ask-out" class="md"></div>
+  </section>
+
+  <!-- 5. 题型聚合 -->
+  <section class="view" id="view-topics">
+    <div class="page-head">
+      <h1>题型聚合与方法反查</h1>
+      <p class="lede">按受控题型统计模型族、模型、算法与交叉方法。点击下方任意方法条目可直接在「论文浏览」中反查使用该方法的全部范文。</p>
+    </div>
+    <div class="chips" id="topic-chips" style="margin:28px 0 20px"></div>
+    <div id="topic-body"></div>
+  </section>
+
+  <!-- 6. 论文浏览 -->
+  <section class="view" id="view-papers">
+    <div class="page-head">
+      <h1>论文浏览</h1>
+      <p class="lede">点开任意卡片查看子问题拆分、专家拆解笔记、全文任意章节与 PDF 原文（均支持页码直达）。</p>
+    </div>
+    <div class="controls">
+      <input type="text" id="paper-q" placeholder="搜题号、标题、算法或点评关键词" style="min-width:240px">
+      <select id="paper-year"><option value="">全部年份</option></select>
+      <select id="paper-cat"><option value="">全部题型</option></select>
+      <span class="method-filter-pill" id="paper-method-pill" style="display:none"></span>
+      <span class="lede" id="paper-count" style="margin:0;font-size:13px"></span>
+    </div>
+    <div class="plist" id="paper-list"></div>
+  </section>
+
+  <!-- 7. 跨论文检索 -->
+  <section class="view" id="view-search">
+    <div class="page-head">
+      <h1>跨论文检索</h1>
+      <p class="lede">问“哪几篇用了 X”保留按论文去重；查单篇公式或证明细节时取消去重并开启重排。支持一键打开命中页 PDF。</p>
+    </div>
+    <div class="controls">
+      <input type="text" id="sq" placeholder="例如：哪几篇用生灭过程计算排队等待时间？" style="flex:1;min-width:260px">
+      <select id="smode">
+        <option value="fuse" selected>RRF 融合</option>
+        <option value="bm25">BM25 关键词</option>
+        <option value="dense">bge-m3 向量</option>
+        <option value="rerank">融合 + 重排</option>
+      </select>
+      <label class="check"><input type="checkbox" id="spp" checked>按论文去重</label>
+      <select id="sk">
+        <option value="5">top 5</option>
+        <option value="8" selected>top 8</option>
+        <option value="12">top 12</option>
+      </select>
+      <button class="btn" id="go">检索</button>
+    </div>
+    <p class="lede" id="search-meta" style="margin:0 0 4px;font-size:13px"></p>
+    <div id="search-results"><div class="empty">输入问题后回车，或点“检索”。</div></div>
+  </section>
+
+  <!-- 8. 评测报告 -->
+  <section class="view" id="view-answers">
+    <div class="page-head">
+      <h1>评测报告</h1>
+      <p class="lede">展示知识库问答基准记录。所有文内论文编号与引用均可点击回查原文，语料缺口题单独剥离统计。</p>
+    </div>
+    <div class="qa">
+      <div class="list" id="qa-list"></div>
+      <div class="body md" id="qa-body"><div class="empty">加载中…</div></div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <p><strong>🧭 建模罗盘</strong> · 2026 Qoder 高校创造力大赛 StudyHack 赛道参赛作品</p>
+    <p>语料：CUMCM 公开优秀论文（来源 <a href="https://github.com/Gaussio/CUMCM_ALL_Promblems-Papers" target="_blank" rel="noopener">Gaussio/CUMCM_ALL_Promblems-Papers</a>），仅摘录结构化要点与章节片段用于学习研究；版权归原作者所有。获奖等级未在 PDF 中标注，不作筛选依据。</p>
+  </div>
+</footer>
+
+<!-- 论文详情抽屉 -->
+<div class="drawer-mask" id="mask"></div>
+<aside class="drawer" id="drawer">
+  <button class="close" id="drawer-close" title="关闭 (Esc)">×</button>
+  <div class="inner md" id="drawer-body"></div>
+</aside>
+
+<!-- 模型在线配置弹窗 -->
+<div class="modal-mask" id="llm-modal-mask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="llm-modal-title">
+    <div class="modal-head">
+      <h3 id="llm-modal-title">配置 OpenAI 兼容生成模型（可选）</h3>
+      <button class="close-sm" id="llm-modal-close">×</button>
+    </div>
+    <p class="modal-desc">
+      不配置也能正常使用「破题向导」「同题对比」「离线结构化问答」与全部检索功能。<br>
+      配置后可开启<strong>深度归纳问答</strong>与<strong>破题向导 AI 定制方案</strong>。密钥仅保存在当前浏览器本地（<code>localStorage</code>），不会写入仓库文件。
+    </p>
+    <div class="preset-row">
+      <span>快捷预设：</span>
+      <button type="button" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+      <button type="button" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">通义千问</button>
+      <button type="button" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
+      <button type="button" data-base="https://api.siliconflow.cn/v1" data-model="Qwen/Qwen2.5-72B-Instruct">硅基流动</button>
+      <button type="button" data-base="http://127.0.0.1:11434/v1" data-model="qwen2.5:7b" data-key="ollama">Ollama 本地</button>
+    </div>
+    <div class="form-stack">
+      <label>Base URL<input type="text" id="cfg-base" placeholder="如 https://api.deepseek.com/v1"></label>
+      <label>Model 模型名<input type="text" id="cfg-model" placeholder="如 deepseek-chat / qwen-plus"></label>
+      <label>API Key<input type="password" id="cfg-key" placeholder="sk-...（Ollama 本地可填任意字符）"></label>
+    </div>
+    <p class="modal-env-hint" id="llm-env-hint"></p>
+    <div class="modal-actions">
+      <button class="btn" id="cfg-save" type="button">保存配置</button>
+      <button class="btn ghost" id="cfg-clear" type="button">清除浏览器配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 轻提示 Toast -->
+<div class="toast" id="toast"></div>
+
+<script>window.KB_STATIC = true;</script>
+<script src="engine.js?v=static-1"></script>
+<script src="app.js?v=11"></script>
+</body>
+</html>

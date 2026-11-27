@@ -6,6 +6,7 @@
 import argparse
 import csv
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -57,6 +58,12 @@ def main() -> None:
             skipped += 1
             print(f"skip {pdf.name}")
             continue
+
+        # 上次中断留下的半成品目录（有目录无 md）会让 MinerU 报错或混入旧图，先清掉
+        partial = out_dir / pdf.stem
+        if partial.exists():
+            print(f"clean partial {partial.relative_to(ROOT)}")
+            shutil.rmtree(partial)
 
         out_dir.mkdir(parents=True, exist_ok=True)
         mode = "txt" if kinds.get(pdf.name) == "text" else "auto"

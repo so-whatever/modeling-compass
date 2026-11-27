@@ -7,6 +7,8 @@
 
 裁判与生成应使用不同模型（KB_JUDGE_MODEL）；若相同，报告会标出“非独立裁判”。
 """
+from __future__ import annotations
+
 import json
 import os
 import re

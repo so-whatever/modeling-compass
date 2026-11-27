@@ -1,14 +1,19 @@
-"""知识库 Web 界面：卡片浏览 + 题型聚合 + 跨论文检索 + 评测报告。
+"""知识库 Web 服务（本地完整版）：概览 + 破题向导 + 同题对比 + 问答 + 题型聚合 + 论文浏览 + 跨论文检索 + 评测报告。
+
+本地完整版额外提供 bge-m3 语义检索、bge-reranker 重排与 PDF 原文直达；
+线上 Qoder Sites 版由 src/export_static.py 导出为纯静态站点（浏览器端 BM25 + 同一套视图数据）。
 
 启动：
-  .venv_m2/bin/python src/server.py --port 8765
-  （或 .venv_m2/bin/uvicorn server:app --app-dir src --port 8765）
+  ./start.sh            （或 .venv_m2/bin/python src/server.py --port 8765）
 """
+from __future__ import annotations
+
 import argparse
 import json
+import os
 import re
 import threading
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -17,19 +22,20 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import blueprint as bp_engine
+import kb_views
 import qa as qa_engine
-import judge as judge_engine
 import taxonomy
-from ask import aggregate, clean, extract_sections, load_card, load_cards, page_map
-from llm import LLMConfigError, LLMError
+from ask import load_cards
+from llm import LLMConfigError, LLMError, has_env_config
 from search import (BM25, CHUNKS, Dense, EMB, MODELS, Reranker,
                     distinct_papers, rrf, top)
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
-ANSWERS = ROOT / "data" / "answers"
+RAW_PDF = ROOT / "data" / "raw"
 
-app = FastAPI(title="国赛论文知识库")
+app = FastAPI(title="建模罗盘 · CUMCM 破题与溯源工作台")
 
 cache: dict[str, object] = {}
 locks = defaultdict(threading.Lock)
@@ -64,6 +70,13 @@ def reranker() -> Reranker:
     return _get("reranker", Reranker)
 
 
+def dense_rank_if_ready(q: str, pool: int = 80) -> list[int] | None:
+    if "dense" not in cache:
+        return None
+    qv = dense().encode([q])[0]
+    return top((emb() @ qv).tolist(), pool)
+
+
 def search(q: str, mode: str, per_paper: bool, k: int) -> list[dict]:
     cs = chunks()
     pool = 200 if per_paper else 50
@@ -77,16 +90,14 @@ def search(q: str, mode: str, per_paper: bool, k: int) -> list[dict]:
             final = d_rank[:k]
         else:
             fused = rrf([bm_rank, d_rank])
-            if mode == "rerank":
-                final = reranker().order(q, fused[:20], cs, 20)
-            else:
-                final = fused[:k]
+            final = reranker().order(q, fused[:20], cs, 20) if mode == "rerank" else fused[:k]
     final = distinct_papers(final, cs, k) if per_paper else final[:k]
     return [{"paper": cs[i]["paper"], "section": cs[i]["title"],
              "page": cs[i]["page"], "text": cs[i]["text"][:1200]} for i in final]
 
 
 STATIC_NOCACHE = {"Cache-Control": "no-cache"}
+CARD_ID_PAT = re.compile(r"^(20\d{2})-([A-E])-(\d{3,4})$")
 
 
 @app.get("/")
@@ -99,150 +110,54 @@ def health():
     return {"ok": True}
 
 
-@app.get("/api/overview")
-def overview():
-    cards = load_cards()
-    cs = chunks()
-    counts = Counter(c["category"] for c in cards)
-    cat = {name: counts.get(name, 0) for name in taxonomy.CATEGORIES}
-    fam = Counter(f for c in cards for f in set(c.get("families", [])))
-    years = Counter(c["year"] for c in cards)
-    with_page = sum(1 for c in cs if c["page"])
-
-    # 评测数字只从报告解析；报告缺失就返回 null，不拿旧值兜底
-    def ratio(pattern: str, text: str):
-        m = re.search(pattern, text)
-        return [int(m.group(1)), int(m.group(2))] if m else None
-
-    eval_stats = {"a": None, "b": None, "cite": None, "fabricated": None}
-    run02 = ANSWERS / "run-02.md"
-    if run02.exists():
-        text = run02.read_text(encoding="utf-8")
-        eval_stats["a"] = ratio(r"A 类：(\d+)/(\d+)", text)
-        eval_stats["b"] = ratio(r"B 类：[^|\n]*?(\d+)/(\d+)", text)
-        eval_stats["cite"] = ratio(r"出处：(\d+)/(\d+) 题", text)
-        m = re.search(r"编造：(\d+)", text)
-        eval_stats["fabricated"] = int(m.group(1)) if m else None
-    eval_missing = [k for k, v in eval_stats.items() if v is None]
-    eval_source = ("run-02 · 人类基线（非系统生成，非独立判分）"
-                   if not eval_missing else "未找到完整 run-02 评测报告")
-
-    retr = {"queries": None, "bm25": None, "dense": None, "fuse": None, "rerank": None}
-    rd_path = ROOT / "eval" / "retrieval-detail.md"
-    if rd_path.exists():
-        rd = rd_path.read_text(encoding="utf-8")
-        for mode in ("bm25", "dense", "fuse", "rerank"):
-            retr[mode] = ratio(rf"{mode} (\d+)/(\d+)", rd)
-        m = re.search(r"(\d+) 道跨论文细节题", rd)
-        retr["queries"] = int(m.group(1)) if m else None
-
-    hard = {"queries": None, "bm25": None, "dense": None, "fuse": None, "rerank": None}
-    hd_path = ROOT / "eval" / "retrieval-hard.md"
-    if hd_path.exists():
-        hd = hd_path.read_text(encoding="utf-8")
-        rows = {"bm25": "BM25", "dense": "bge-m3 dense", "fuse": "RRF 融合", "rerank": "融合 \+ 重排"}
-        for key, label in rows.items():
-            m = re.search(rf"\|\s*{label}\s*\|\s*(\d+)/(\d+)\s*\|\s*(\d+)/(\d+)\s*\|", hd)
-            if m:
-                hard[key] = [int(m.group(3)), int(m.group(4))]
-        m = re.search(r"新增 (\d+) 道难例", hd)
-        hard["queries"] = int(m.group(1)) if m else None
-
-    corpus = {(str(c["year"]), c.get("letter", "")) for c in cards}
-    def judgeable(items):
-        return sum(1 for it in items if judge_engine.anchors_of(it) & corpus)
-    frozen = qa_engine.parse_eval()
-    system = qa_engine.parse_eval(qa_engine.EVAL_SYSTEM)
-
+@app.get("/api/llm-status")
+def llm_status():
+    env_ok = has_env_config()
     return {
-        "papers": len(cards),
-        "chunks": len(cs),
-        "categories": cat,
-        "families": dict(fam.most_common()),
-        "years": dict(sorted(years.items())),
-        "page_coverage": round(with_page / max(len(cs), 1), 4),
-        "avg_chunk_chars": round(sum(len(c["text"]) for c in cs) / max(len(cs), 1)),
-        "eval": eval_stats,
-        "eval_source": eval_source,
-        "eval_missing": eval_missing,
-        "eval_judgeable": {"frozen": [judgeable(frozen), len(frozen)],
-                           "system": [judgeable(system), len(system)]},
-        "retrieval": retr,
-        "retrieval_missing": [k for k, v in retr.items() if v is None],
-        "retrieval_hard": hard,
-        "retrieval_hard_missing": [k for k, v in hard.items() if v is None],
+        "env_configured": env_ok,
+        "env_model": os.environ.get("KB_LLM_MODEL", "").strip() if env_ok else "",
+        "env_base_url": os.environ.get("KB_LLM_BASE_URL", "").strip() if env_ok else "",
     }
 
 
+@app.get("/api/overview")
+def overview():
+    return kb_views.overview(load_cards(), chunks())
+
+
 @app.get("/api/papers")
-def papers(category: str = "", year: str = "", q: str = ""):
-    out = []
-    for c in load_cards():
-        if category and category != c["category"]:
-            continue
-        if year and str(c["year"]) != year:
-            continue
-        if q and not re.search(re.escape(q), c["id"] + c.get("paper_title", "") + c.get("problem_title", ""), re.I):
-            continue
-        out.append({k: c.get(k) for k in
-                    ("id", "year", "category", "paper_title", "problem_title",
-                     "award", "award_note", "families", "techniques")}
-                   | {"n_sub": len(c.get("subproblems", [])), "data_type": c.get("data_type", "")})
-    return out
+def papers(category: str = "", year: str = "", q: str = "", method: str = ""):
+    return kb_views.papers_list(load_cards(), category, year, q, method)
 
 
 @app.get("/api/paper/{card_id}")
 def paper(card_id: str):
-    card = load_card(card_id)
-    if not card:
+    d = kb_views.paper_detail(card_id)
+    if d is None:
         return JSONResponse({"error": f"{card_id} 不存在"}, status_code=404)
-    year = card_id.split("-")[0]
-    base = ROOT / "data" / "parsed" / year / card_id
-    md = next((base / d / f"{card_id}.md" for d in ("auto", "txt")
-               if (base / d / f"{card_id}.md").exists()), None)
-    sections = []
-    if md:
-        raw = clean(md.read_text(encoding="utf-8", errors="ignore"))
-        pmap = page_map(card_id)
-        for h, body in extract_sections(raw):
-            sections.append({"heading": h, "page": pmap(h), "body": body[:9000]})
-    return {"card": card, "sections": sections,
-            "source": str(md.relative_to(ROOT)) if md else ""}
+    return d
+
+
+@app.get("/api/pdf/{card_id}")
+def paper_pdf(card_id: str):
+    m = CARD_ID_PAT.match(card_id)
+    if not m:
+        return JSONResponse({"error": "非法论文编号"}, status_code=400)
+    pdf_file = RAW_PDF / m.group(1) / f"{card_id}.pdf"
+    if not pdf_file.exists():
+        return JSONResponse({"error": f"{card_id}.pdf 未在本地 data/raw 目录找到"}, status_code=404)
+    return FileResponse(pdf_file, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{card_id}.pdf"'})
+
+
+@app.get("/api/compare")
+def compare_groups(group: str = ""):
+    return kb_views.compare_groups(load_cards(), group)
 
 
 @app.get("/api/aggregate")
 def agg(category: str = Query(...)):
-    cards = [c for c in load_cards() if category in c.get("category", "")]
-    fam = defaultdict(set)
-    models = defaultdict(set)
-    algs = defaultdict(set)
-    tech = defaultdict(set)
-    by_no = defaultdict(list)
-    for c in cards:
-        for f in c.get("families", []):
-            fam[f].add(c["id"])
-        for t in c.get("techniques", []):
-            tech[t].add(c["id"])
-        for sp in c.get("subproblems", []):
-            for m in sp.get("models", []):
-                models[re.sub(r"\s+", "", m)].add(c["id"])
-            for a in sp.get("algorithms", []):
-                algs[re.sub(r"\s+", "", a)].add(c["id"])
-            by_no[int(sp.get("no") or 0)].append(
-                {"id": c["id"], "question": sp.get("question", ""),
-                 "models": sp.get("models", []), "algorithms": sp.get("algorithms", [])})
-
-    def pack(d):
-        return [{"name": k, "papers": sorted(v)} for k, v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
-
-    return {
-        "category": category,
-        "papers": [{"id": c["id"], "title": c.get("paper_title", ""), "year": c["year"]} for c in cards],
-        "families": pack(fam), "models": pack(models), "algorithms": pack(algs),
-        "techniques": pack(tech),
-        "by_problem": {str(n): by_no[n] for n in sorted(by_no)},
-        "markdown": aggregate(category, load_cards()),
-    }
+    return kb_views.aggregate_view(load_cards(), category)
 
 
 @app.get("/api/search")
@@ -256,20 +171,27 @@ def api_search(q: str = Query(..., min_length=1), mode: str = "fuse",
 
 @app.get("/api/answers")
 def answers():
-    path = next((ANSWERS / n for n in ("run-03-system.md", "run-03.md", "run-02.md")
-                 if (ANSWERS / n).exists()), ANSWERS / "run-02.md")
-    text = path.read_text(encoding="utf-8")
-    parts = re.split(r"^## ", text, flags=re.M)
-    out = [{"title": path.stem, "body": parts[0].replace("# ", "### ", 1)}]
-    for p in parts[1:]:
-        title, _, body = p.partition("\n")
-        out.append({"title": title.strip(), "body": body.strip()})
-    return out
+    return kb_views.answers_sections()
+
+
+class LLMOverrideIn(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
 
 
 class AskIn(BaseModel):
     question: str
     route: str = "auto"
+    offline_fallback: bool = True
+    llm_config: LLMOverrideIn | None = None
+
+
+def _clean_override(cfg: LLMOverrideIn | None) -> dict | None:
+    if not cfg:
+        return None
+    d = {k: v.strip() for k, v in cfg.model_dump().items() if isinstance(v, str) and v.strip()}
+    return d or None
 
 
 @app.post("/api/ask")
@@ -282,16 +204,47 @@ def ask(body: AskIn):
                             status_code=400)
     try:
         route = None if body.route == "auto" else qa_engine.forced_route(q, body.route)
-        r = qa_engine.answer(q, route)
-    except LLMConfigError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    except ValueError as e:
+        r = qa_engine.answer(q, route, llm_override=_clean_override(body.llm_config),
+                             fallback_offline=body.offline_fallback)
+    except (LLMConfigError, ValueError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     except LLMError as e:
         return JSONResponse({"error": f"模型调用失败：{e}"}, status_code=502)
-    return {k: r[k] for k in ("question", "route", "answer", "citations", "unknown_papers",
-                              "materials", "evidence", "note", "llm", "total_ms",
-                              "corpus_missing", "prompt_sha")}
+    return {k: r[k] for k in ("question", "route", "answer", "offline_mode", "citations",
+                              "unknown_papers", "materials", "evidence", "note", "llm",
+                              "total_ms", "corpus_missing", "prompt_sha")}
+
+
+@app.get("/api/blueprint/presets")
+def blueprint_presets():
+    return {"presets": bp_engine.PRESETS, "categories": taxonomy.CATEGORIES,
+            "traits": list(bp_engine.TRAIT_KEYWORDS.keys())}
+
+
+class BlueprintIn(BaseModel):
+    text: str
+    category: str = ""
+    traits: list[str] = []
+    use_llm: bool = False
+    llm_config: LLMOverrideIn | None = None
+
+
+@app.post("/api/blueprint")
+def create_blueprint(body: BlueprintIn):
+    txt = body.text.strip()
+    if len(txt) < 8:
+        return JSONResponse({"error": "请输入至少一句话的新赛题描述或选择上方示例场景"}, status_code=400)
+    if body.category and body.category not in taxonomy.CATEGORIES:
+        return JSONResponse({"error": f"未知题型：{body.category}"}, status_code=400)
+    try:
+        return bp_engine.generate_blueprint(
+            txt, category_hint=body.category, traits_hint=body.traits or None,
+            use_llm=body.use_llm, llm_override=_clean_override(body.llm_config),
+            dense_rank_fn=dense_rank_if_ready)
+    except LLMConfigError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except LLMError as e:
+        return JSONResponse({"error": f"模型调用失败：{e}"}, status_code=502)
 
 
 app.mount("/static", StaticFiles(directory=WEB), name="static")

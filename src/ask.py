@@ -5,6 +5,8 @@
   python src/ask.py locate --id 2018-B-2229
 输出：data/answers/ctx/<slug>.md（可直接塞进 LLM 的上下文）
 """
+from __future__ import annotations
+
 import argparse
 import json
 import re
@@ -17,8 +19,44 @@ PARSED = ROOT / "data" / "parsed"
 OUT = ROOT / "data" / "answers" / "ctx"
 
 
+NOTE_REPLACEMENTS = [
+    ("，可作为 A08 的样例", "，可作为灵敏度分析写法样例"),
+    ("，可作为 A08 的稳定区间样例", "，可作为“给出结论稳定区间”的灵敏度写法样例"),
+    ("，是 A10/B05 “同题多解”的现成对照", "，是“同题多解”的现成对照"),
+    ("A03 锚点题（2020C 信贷策略）的首篇入库论文；", ""),
+    ("2021 C 锚点：同时覆盖 A03（供应商评价）和 A04（订购+转运离散优化）", "同时覆盖供应商评价与订购+转运离散优化"),
+    ("——可直接补 A03 的“组合赋权”缺口", ""),
+    ("样本里唯一", "库内唯一"),
+    ("A04 锚点 2021D：", ""),
+    ("2022 E 唯一入库论文，补上预测-决策链条：", "完整的预测-决策链条："),
+    ("A02 的关键补充：", ""),
+    ("，可补充 A08", ""),
+    ("A05 的核心锚点（2023B 多波束测线）。四问正好是 A05 的标准链：", "四问是几何类题的标准链："),
+    ("是 A04/A05 里多目标转单目标的又一种手法", "是多目标转单目标的又一种手法"),
+    ("点评：", ""),
+]
+NOTE_DROP = re.compile(r"模型名按原文|写在 algorithms|已按语义保留|按官方任务二|官方任务二在本文")
+
+
+def public_note(note: str) -> str:
+    """把卡片里的人工校对笔记整理成面向用户的“专家拆解”：去掉内部评测编号与编辑备注。"""
+    text = note or ""
+    for old, new in NOTE_REPLACEMENTS:
+        text = text.replace(old, new)
+    parts = re.split(r"(?<=[；。])", text)
+    kept = [p for p in parts if p.strip() and not NOTE_DROP.search(p)]
+    return "".join(kept).strip().rstrip("；")
+
+
+def _publish(card: dict) -> dict:
+    rv = card.get("review")
+    if isinstance(rv, dict) and "notes" in rv:
+        rv["notes"] = public_note(rv["notes"])
+    return card
+
+
 def load_cards() -> list[dict]:
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(CARDS_DIR.glob("*.json"))]
+    return [_publish(json.loads(p.read_text(encoding="utf-8"))) for p in sorted(CARDS_DIR.glob("*.json"))]
 
 
 def aggregate(category: str, cards: list[dict]) -> str:
@@ -160,6 +198,33 @@ def extract_sections(md_text: str, max_sections: int = 4) -> list[tuple[str, str
     return sections
 
 
+def extract_all_sections(md_text: str, max_items: int = 28) -> list[tuple[str, int, str]]:
+    """提取整篇论文的正文章节目录与内容（跳过目录/参考文献/附录），供抽屉全文阅读与引用锚点跳转。"""
+    lines = md_text.splitlines()
+    heads: list[tuple[int, int, str]] = []
+    for i, l in enumerate(lines):
+        m = re.match(r"^(#{1,3}) ", l)
+        if m:
+            title = l[len(m.group(1)) + 1:].strip()
+            heads.append((i, _heading_level(title, len(m.group(1))), title))
+    if not heads:
+        return []
+
+    skip = re.compile(r"(\.\s*){2,}|…{2,}|^(参考文献|附录|附件|致谢)")
+    out: list[tuple[str, int, str]] = []
+    for idx, (line_no, lvl, title) in enumerate(heads):
+        if skip.search(title) or lvl >= 6:
+            continue
+        nxt = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
+        body = "\n".join(lines[line_no + 1:nxt]).strip()
+        if len(body) < 40:
+            continue
+        out.append((title, lvl, body[:6000]))
+        if len(out) >= max_items:
+            break
+    return out
+
+
 def page_map(card_id: str) -> callable:
     """用 content_list.json 把章节标题映射到页码（1-based），找不到返回空。"""
     year = card_id.split("-")[0]
@@ -191,7 +256,7 @@ def page_map(card_id: str) -> callable:
 
 def load_card(card_id: str) -> dict | None:
     p = CARDS_DIR / f"{card_id}.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    return _publish(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else None
 
 
 def locate(card_id: str) -> str:

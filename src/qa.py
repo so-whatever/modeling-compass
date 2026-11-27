@@ -11,6 +11,8 @@
 环境变量见 src/llm.py（KB_LLM_BASE_URL / KB_LLM_API_KEY / KB_LLM_MODEL）。
 产物：data/answers/run-03.md（可读）、data/answers/run-03.jsonl（逐题全量记录）。
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -352,33 +354,132 @@ def parse_citations(answer: str, mats: list[dict]) -> dict:
     return {"citations": dedup, "unknown_papers": sorted({b["paper"] for b in bad})}
 
 
-def answer(question: str, route: dict | None = None) -> dict:
+def synthesize_offline_answer(question: str, route: dict, ctx: dict, cards: list[dict]) -> str:
+    """未配置大模型 API Key 时的零幻觉结构化证据速答（100% 来自卡片与检索原文块）。"""
+    mats = ctx.get("materials", [])
+    if not mats:
+        note = ctx.get("note") or "当前 30 篇语料未覆盖该年份或题号"
+        return f"**语料缺失**：{note}。\n\n当前知识库严格基于已核验的 30 篇国赛获奖论文回答，不使用外部常识编造结论。"
+
+    cards_by_id = {c["id"]: c for c in cards}
+    kind = route.get("kind", "detail")
+    lines: list[str] = []
+
+    if kind in ("locate", "compare"):
+        pids = []
+        for m in mats:
+            if m["paper"] in cards_by_id and m["paper"] not in pids:
+                pids.append(m["paper"])
+        sec_by_paper: dict[str, tuple[str, object]] = {}
+        for m in mats:
+            if m["kind"] == "section" and m["paper"] not in sec_by_paper:
+                sec_by_paper[m["paper"]] = (m["section"], m["page"])
+
+        head = f"库内共命中 **{len(pids)} 篇** 同题/目标获奖论文，核心建模路线对照如下："
+        lines.append(head)
+        lines.append("")
+        for pid in pids:
+            c = cards_by_id[pid]
+            sec_info = sec_by_paper.get(pid)
+            cite = _cite(pid, sec_info[0], sec_info[1]) if sec_info else _cite(pid, "卡片字段", None)
+            fams = "、".join(c.get("families", [])) or "未标注"
+            lines.append(f"### {pid}《{c.get('paper_title') or c.get('problem_title', '')}》 {cite}")
+            lines.append(f"- **模型族**：{fams} ｜ **全文核心算法**：{'、'.join(c.get('algorithms', [])) or '—'}")
+            for sp in c.get("subproblems", []):
+                lines.append(
+                    f"- **问题 {sp.get('no')}**（{sp.get('question', '')}）："
+                    f"模型={'、'.join(sp.get('models', [])) or '—'}；"
+                    f"算法={'、'.join(sp.get('algorithms', [])) or '—'} {_cite(pid, '卡片字段', None)}"
+                )
+            note = ((c.get("review") or {}).get("notes") or "").strip()
+            if note:
+                lines.append(f"- **路线差异与亮点**：{note}")
+            lines.append("")
+        return "\n".join(lines).strip()
+
+    if kind == "aggregate":
+        stats_mat = next((m for m in mats if m["kind"] == "stats"), None)
+        chunk_mats = [m for m in mats if m["kind"] == "chunk"]
+        card_mats = [m for m in mats if m["kind"] == "card"]
+        cat = route.get("category", "")
+        lines.append(f"**语料统计结论**：在已核验语料的「{cat}」题型（共 {len(card_mats)} 篇）中，主流方法组合如下：")
+        if stats_mat:
+            for ln in stats_mat["text"].splitlines()[1:4]:
+                lines.append(f"- {ln}")
+        lines.append("")
+        lines.append("**代表性获奖论文具体做法**：")
+        for cm in card_mats[:5]:
+            c = cards_by_id.get(cm["paper"])
+            if not c:
+                continue
+            sp_summary = "；".join(
+                f"问题{sp.get('no')}用{'/'.join(sp.get('models', [])[:2]) or '模型'}+{'/'.join(sp.get('algorithms', [])[:2]) or '算法'}"
+                for sp in c.get("subproblems", [])[:3]
+            )
+            lines.append(f"- **{c['id']}**（{c.get('problem_title', '')}）：{sp_summary} {_cite(c['id'], '卡片字段', None)}")
+        if chunk_mats:
+            lines.append("")
+            lines.append("**原文细节摘录**：")
+            for ch in chunk_mats[:3]:
+                snippet = re.sub(r"\s+", " ", ch["text"])[:150]
+                lines.append(f"- {snippet}… {_cite(ch['paper'], ch['section'], ch['page'])}")
+        return "\n".join(lines).strip()
+
+    # detail 路由
+    lines.append(f"跨论文检索共定位到 **{len(mats)} 条** 最相关原文证据片段：")
+    lines.append("")
+    for m in mats:
+        c = cards_by_id.get(m["paper"], {})
+        ptitle = c.get("problem_title", "")
+        snippet = re.sub(r"\s+", " ", m["text"])[:180]
+        prefix = f"**{m['paper']}**（{ptitle}）" if ptitle else f"**{m['paper']}**"
+        lines.append(f"- {prefix}：{snippet}… {_cite(m['paper'], m['section'], m['page'])}")
+    return "\n".join(lines).strip()
+
+
+def answer(question: str, route: dict | None = None, *,
+           llm_override: dict | None = None,
+           fallback_offline: bool = False) -> dict:
     t0 = time.time()
-    cfg = config()
     cards = load_cards()
     r = route or route_question(question)
     ctx = build_context(question, r, cards)
     messages = build_messages(question, r, ctx)
-    rep = chat(messages)
+
+    offline_mode = False
+    try:
+        cfg = config(override=llm_override)
+        rep = chat(messages, override=llm_override)
+        ans_text = rep.text.strip()
+        llm_meta = {"model": rep.model, "ms": rep.ms, "usage": rep.usage,
+                    "temperature": cfg["temperature"], "max_tokens": cfg["max_tokens"]}
+    except LLMConfigError:
+        if not fallback_offline:
+            raise
+        offline_mode = True
+        ans_text = synthesize_offline_answer(question, r, ctx, cards)
+        llm_meta = {"model": "离线结构化速答（未配置 API Key）", "ms": 0, "usage": {},
+                    "temperature": 0, "max_tokens": 0}
+
     result = {
         "question": question,
         "route": r,
-        "answer": rep.text.strip(),
+        "answer": ans_text,
+        "offline_mode": offline_mode,
         "materials": [{"paper": m["paper"], "section": m["section"],
                        "page": m["page"], "kind": m["kind"]} for m in ctx["materials"]],
         # 证据存全文：裁判与数字回证必须看到生成模型看到的同一份材料
         "evidence": [{"ref": _cite(m["paper"], m["section"], m["page"]),
                       "text": m["text"]} for m in ctx["materials"]],
         "note": ctx.get("note", ""),
-        "llm": {"model": rep.model, "ms": rep.ms, "usage": rep.usage,
-                "temperature": cfg["temperature"], "max_tokens": cfg["max_tokens"]},
+        "llm": llm_meta,
         "prompt_sha": hashlib.sha256(
             json.dumps(messages, ensure_ascii=False).encode("utf-8")).hexdigest()[:16],
         "total_ms": int((time.time() - t0) * 1000),
         "generated_at": datetime.now().isoformat(timespec="seconds"),
     }
-    result.update(parse_citations(rep.text, ctx["materials"]))
-    result["corpus_missing"] = "语料缺失" in rep.text
+    result.update(parse_citations(ans_text, ctx["materials"]))
+    result["corpus_missing"] = "语料缺失" in ans_text
     return result
 
 

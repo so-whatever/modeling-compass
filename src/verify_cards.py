@@ -8,6 +8,8 @@
 5. category/families/techniques 是否都在受控词表内
 输出 data/meta/review_report.csv 与各字段通过率。
 """
+from __future__ import annotations
+
 import csv
 import json
 import re

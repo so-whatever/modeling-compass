@@ -4,6 +4,8 @@
   python search.py --q "哪些论文用了灰色预测处理小样本" [--mode bm25|dense|fuse|rerank] [--k 8] [--save 文件名]
 每次结果都带 paper/section/page，可直接作为回答出处。
 """
+from __future__ import annotations
+
 import argparse
 import json
 import math
