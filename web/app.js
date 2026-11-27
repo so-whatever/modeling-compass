@@ -52,6 +52,45 @@ function downloadFile(filename, content) {
   toast(`已导出 ${filename}`);
 }
 
+/* ---------- 破题方案分享链接（UTF-8 + base64url，只走 URL hash） ---------- */
+const SHARE_TEXT_LIMIT = 3000;
+
+function base64urlEncode(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64urlDecode(token) {
+  const pad = token.length % 4 ? "=".repeat(4 - (token.length % 4)) : "";
+  const bin = atob(token.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function buildShareHash() {
+  const payload = {
+    t: $("#bp-text").value.trim().slice(0, SHARE_TEXT_LIMIT),
+    c: $("#bp-cat").value || "",
+    r: $$("#bp-traits .chip.on").map(b => b.dataset.trait),
+  };
+  return `#blueprint?d=${base64urlEncode(JSON.stringify(payload))}`;
+}
+
+function readSharePayload(hash) {
+  const m = /^#blueprint\?[^#]*\bd=([A-Za-z0-9_-]+)/.exec(hash || "");
+  if (!m) return null;
+  try {
+    const data = JSON.parse(base64urlDecode(m[1]));
+    return data && typeof data.t === "string" && data.t.trim() ? data : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /* ---------- LaTeX / OCR 残留清洗与可读化 + 行内引用胶囊渲染 ---------- */
 const LATEX_SYMBOLS = [
   [/\\(?:leq|le)\b/g, "≤"], [/\\(?:geq|ge)\b/g, "≥"], [/\\(?:neq|ne)\b/g, "≠"], [/\\approx\b/g, "≈"],
@@ -480,6 +519,89 @@ async function loadOverview() {
 let BP_META = null;
 let LAST_BP = null;
 
+/* ---------- 最近破题（localStorage，最多 5 条） ---------- */
+const BP_HISTORY_KEY = "cumcm_kb_bp_history_v1";
+const BP_HISTORY_MAX = 5;
+
+function loadBPHistory() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(BP_HISTORY_KEY) || "[]");
+    return Array.isArray(arr)
+      ? arr.filter(x => x && typeof x.t === "string" && x.t.trim()).slice(0, BP_HISTORY_MAX)
+      : [];
+  } catch (_) { return []; }
+}
+
+function saveBPHistory(list) {
+  try { localStorage.setItem(BP_HISTORY_KEY, JSON.stringify(list.slice(0, BP_HISTORY_MAX))); } catch (_) {}
+}
+
+function bpHistoryTitle(text) {
+  const one = String(text).replace(/\s+/g, " ").trim();
+  return one.length > 40 ? one.slice(0, 40) + "…" : one;
+}
+
+function bpHistoryTime(ts) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function rememberBlueprint() {
+  const text = $("#bp-text").value.trim().slice(0, SHARE_TEXT_LIMIT);
+  if (!text) return;
+  const entry = {
+    t: text,
+    c: $("#bp-cat").value || "",
+    r: $$("#bp-traits .chip.on").map(b => b.dataset.trait),
+    at: Date.now(),
+  };
+  const list = loadBPHistory().filter(x => x.t !== text);
+  list.unshift(entry);
+  saveBPHistory(list);
+  renderBPHistory();
+}
+
+function applyHistoryEntry(h) {
+  if (!h) return;
+  $("#bp-text").value = String(h.t).slice(0, SHARE_TEXT_LIMIT);
+  const cat = typeof h.c === "string" ? h.c : "";
+  if (cat && [...$("#bp-cat").options].some(o => o.value === cat)) $("#bp-cat").value = cat;
+  const traits = new Set(Array.isArray(h.r) ? h.r : []);
+  $$("#bp-traits .chip").forEach(b => b.classList.toggle("on", traits.has(b.dataset.trait)));
+  $$("#bp-presets .chip").forEach(b => b.classList.remove("on"));
+  runBlueprint();
+}
+
+function renderBPHistory() {
+  const box = $("#bp-history");
+  if (!box) return;
+  const list = loadBPHistory();
+  box.style.display = list.length ? "" : "none";
+  if (!list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `
+    <div class="bp-history-head">
+      <span class="bp-label">最近破题（点击可恢复输入并重新生成）</span>
+      <button type="button" class="bp-history-clear" id="bp-history-clear">清空历史</button>
+    </div>
+    <div class="chips" id="bp-history-list">
+      ${list.map((h, i) => `<button type="button" class="chip sm bp-history-item" data-hist="${i}" title="${esc(String(h.t).slice(0, 120))}">
+        <span class="bp-history-title">${esc(bpHistoryTitle(h.t))}</span>
+        <span class="bp-history-time">${esc(bpHistoryTime(h.at))}</span>
+      </button>`).join("")}
+    </div>`;
+  $("#bp-history-list").onclick = e => {
+    const b = e.target.closest("[data-hist]");
+    if (b) applyHistoryEntry(loadBPHistory()[Number(b.dataset.hist)]);
+  };
+  $("#bp-history-clear").onclick = () => {
+    try { localStorage.removeItem(BP_HISTORY_KEY); } catch (_) {}
+    renderBPHistory();
+    toast("已清空最近破题记录");
+  };
+}
+
 async function initBlueprint() {
   BP_META = await api("/api/blueprint/presets");
   $("#bp-cat").innerHTML = `<option value="">自动识别主力题型</option>` +
@@ -492,6 +614,14 @@ async function initBlueprint() {
   $("#bp-traits").innerHTML = BP_META.traits.map(t =>
     `<button type="button" class="chip sm" data-trait="${esc(t)}">${esc(t)}</button>`
   ).join("");
+
+  if (!$("#bp-history")) {
+    const box = document.createElement("div");
+    box.id = "bp-history";
+    box.className = "bp-history";
+    $("#bp-text").insertAdjacentElement("afterend", box);
+  }
+  renderBPHistory();
 
   const applyPreset = preset => {
     $("#bp-text").value = preset.text;
@@ -526,6 +656,19 @@ async function initBlueprint() {
   $("#bp-run").onclick = runBlueprint;
 }
 
+async function restoreBlueprintFromShare(data, keepHash) {
+  switchView("blueprint");
+  $("#bp-text").value = String(data.t).slice(0, SHARE_TEXT_LIMIT);
+  const cat = typeof data.c === "string" ? data.c : "";
+  if (cat && [...$("#bp-cat").options].some(o => o.value === cat)) $("#bp-cat").value = cat;
+  const traits = new Set(Array.isArray(data.r) ? data.r : []);
+  $$("#bp-traits .chip").forEach(b => b.classList.toggle("on", traits.has(b.dataset.trait)));
+  $$("#bp-presets .chip").forEach(b => b.classList.remove("on"));
+  if (keepHash) history.replaceState(null, "", keepHash);
+  toast("已从分享链接载入赛题，正在自动生成破题方案…");
+  await runBlueprint();
+}
+
 async function runBlueprint() {
   const text = $("#bp-text").value.trim();
   if (!text) { toast("请先输入赛题描述或点选上方场景"); return; }
@@ -556,6 +699,7 @@ async function runBlueprint() {
     LAST_BP = plan;
     $("#bp-meta").textContent = `已完成 · 耗时 ${plan.total_ms} ms`;
     renderBlueprintResult(plan);
+    rememberBlueprint();
   } catch (err) {
     $("#bp-meta").textContent = "";
     $("#bp-out").innerHTML = `<div class="empty">破题生成失败：${esc(err.message)}</div>`;
@@ -649,6 +793,7 @@ function renderBlueprintResult(plan) {
       </div>
       <div class="bp-actions">
         <button type="button" class="btn sm" id="bp-copy-md">复制完整破题提纲</button>
+        <button type="button" class="btn sm ghost" id="bp-share-link">复制分享链接</button>
         <button type="button" class="btn sm ghost" id="bp-dl-md">下载 .md 提纲文件</button>
         <button type="button" class="btn sm ghost" id="bp-to-ask">去问答页追问细节 →</button>
       </div>
@@ -703,6 +848,12 @@ function renderBlueprintResult(plan) {
     </div>`;
 
   $("#bp-copy-md").onclick = () => copyText(plan.markdown, "已复制完整 Markdown 破题提纲");
+  $("#bp-share-link").onclick = () => {
+    if (!$("#bp-text").value.trim()) { toast("请先输入赛题描述再分享"); return; }
+    const hash = buildShareHash();
+    history.replaceState(null, "", hash);
+    copyText(`${location.href.split("#")[0]}${hash}`, "已复制分享链接（赛题、题型与特征已编码）");
+  };
   $("#bp-dl-md").onclick = () => downloadFile(`${safeSlug}_破题提纲.md`, plan.markdown);
   $("#bp-copy-abs").onclick = () => copyText(g.abstract_template.join("\n\n"), "已复制国赛摘要写作骨架");
   $("#bp-to-ask").onclick = () => {
@@ -1085,7 +1236,10 @@ function applyStaticMode() {
     loadPapers(),
     loadAnswers(),
   ]);
-  const v = location.hash.replace("#", "");
-  if (v && $(`#view-${v}`)) switchView(v);
+  const rawHash = location.hash;
+  const view = rawHash.replace(/^#/, "").split("?")[0];
+  if (view && $(`#view-${view}`)) switchView(view);
+  const share = readSharePayload(rawHash);
+  if (share) restoreBlueprintFromShare(share, rawHash);
   if (IS_STATIC) setTimeout(() => window.KBEngine.warmup().catch(() => {}), 300);
 })();

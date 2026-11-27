@@ -233,6 +233,23 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 #bp-text:focus { border-color: var(--blue-btn); box-shadow: 0 0 0 3px rgba(0, 125, 250, .16); }
 .bp-traits-wrap { margin-top: 14px; }
 
+/* 最近破题历史（与 chip 同风格，窄屏不溢出） */
+.bp-history { margin-top: 12px; }
+.bp-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.bp-history-head .bp-label { margin-bottom: 0; }
+.bp-history-clear {
+  appearance: none; border: 0; background: none; padding: 0; margin: 0;
+  color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline;
+}
+.bp-history-clear:hover { color: var(--text); }
+.bp-history #bp-history-list { margin-top: 8px; }
+.bp-history-item {
+  display: inline-flex; align-items: baseline; gap: 8px;
+  max-width: 100%; min-width: 0; overflow: hidden; text-align: left;
+}
+.bp-history-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-history-time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+
 .bp-result-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   background: var(--blue-soft); border: 1px solid rgba(0, 113, 227, .18);
