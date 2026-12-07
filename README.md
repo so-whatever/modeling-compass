@@ -2,7 +2,7 @@
 
 > **2026 Qoder 高校创造力大赛 · StudyHack（学习科研）赛道参赛作品**
 >
-> 在线体验（Qoder Sites，免登录、免 API Key）：**【部署后填入链接】**
+> 在线体验（Qoder Sites，公开访问、免登录、免 API Key）：**https://modeling-compass-6kblrxe9v2n.qoder.website**
 >
 > 拿到一道新赛题，3 分钟找到该学哪几篇国奖论文——每一条建议都能点回原文页码核对。
 

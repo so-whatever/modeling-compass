@@ -20,3 +20,17 @@ data/answers/*.jsonl
 __pycache__/
 *.pyc
 .DS_Store
+
+# 密钥与本地配置
+.env
+.env.*
+*.pem
+*.key
+
+# 前端/构建杂项
+node_modules/
+dist/
+build/
+
+# 与本项目无关的个人资料（不公开）
+算法设计与分析_模拟试卷/
